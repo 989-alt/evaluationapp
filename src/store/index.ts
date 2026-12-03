@@ -44,6 +44,8 @@ interface State {
   results: StudentResult[]
   upsertResult: (r: StudentResult) => void
   updateSubjectText: (student: number, subject: string, text: string) => void
+  /** 지정한 학생들의 결과를 지웁니다 */
+  removeResults: (students: number[]) => void
   clearResults: () => void
 
   // 행발
@@ -134,6 +136,7 @@ export const useStore = create<State>()(
         set((s) => ({
           results: s.results.map((r) => (r.student !== student ? r : { ...r, subjects: r.subjects.map((sc) => (sc.subject === subject ? { ...sc, text, edited: true } : sc)) })),
         })),
+      removeResults: (students) => set((s) => ({ results: s.results.filter((r) => !students.includes(r.student)) })),
       clearResults: () => set({ results: [] }),
 
       behaviorStudents: [{ id: 1, checks: {} }],
