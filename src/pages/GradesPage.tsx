@@ -7,20 +7,10 @@ import { abortGeneration, generateStudents, useGenState } from '@/llm/generateMo
 import { subjectsOf } from '@/lib/plan'
 import { downloadXlsx, readXlsxRows } from '@/lib/excel'
 import { LEVEL_NAMES, LEVEL_SHORT, type Level, type Standard } from '@/lib/types'
+import { gradeEntriesFromRows, resultSync } from '@/lib/sync'
 
 const LEVELS: Level[] = [0, 1, 2, 3]
 type View = 'student' | 'standard'
-
-function parseLevel(v: string): Level | null {
-  const s = String(v ?? '').replace(/\s+/g, '')
-  if (!s) return null
-  const byName = (LEVEL_SHORT as readonly string[]).indexOf(s)
-  if (byName >= 0) return byName as Level
-  if (/^[1-4]$/.test(s)) return (Number(s) - 1) as Level
-  return null
-}
-
-const normHeader = (s: string) => String(s ?? '').replace(/[\s[\]]/g, '')
 
 function isTextInput(t: EventTarget | null) {
   if (!(t instanceof HTMLElement)) return false
@@ -102,10 +92,17 @@ export default function GradesPage() {
   const doneOf = (n: number) => ordered.filter((s) => grades[n]?.[s.id] !== undefined).length
   const complete = students.filter((n) => total > 0 && doneOf(n) === total).length
   const entered = students.filter((n) => doneOf(n) > 0)
-  // 이어서 생성: 결과가 없거나 오류가 난 학생
+  // 생성한 뒤 성적이 바뀐 학생(예전 수준으로 쓴 평어가 남아 있음)
+  const stale = entered.filter((n) => {
+    const r = results.find((x) => x.student === n)
+    return !!r && !r.error && resultSync(plan, grades, N, r) === 'stale'
+  })
+  // 지금은 성적이 없는데 예전 결과만 남은 번호
+  const orphans = results.filter((r) => resultSync(plan, grades, N, r) === 'orphan').map((r) => r.student)
+  // 이어서 생성: 결과가 없거나, 오류가 났거나, 성적이 바뀐 학생
   const remaining = entered.filter((n) => {
     const r = results.find((x) => x.student === n)
-    return !r || !!r.error
+    return !r || !!r.error || stale.includes(n)
   })
   const canResume = remaining.length > 0 && entered.some((n) => results.some((r) => r.student === n))
   const failed = entered.filter((n) => results.find((r) => r.student === n)?.error).length
@@ -193,43 +190,16 @@ export default function GradesPage() {
     if (!plan) return
     try {
       const rows = await readXlsxRows(file)
-      const header = rows[0] ?? []
-      const colMap: Array<string[] | null> = header.map((h, i) => {
-        if (i === 0) return null
-        const k = normHeader(h)
-        if (!k) return null
-        const hits = ordered.filter((s) => {
-          const code = normHeader(s.code)
-          return !!code && (k === code || k === normHeader(s.subject) + '-' + code)
-        })
-        return hits.length ? hits.map((s) => s.id) : null
-      })
-      const unmatched = header.filter((h, i) => i > 0 && String(h).trim() && !colMap[i])
-      const entries: Array<[number, string, Level | null]> = []
-      const seen = new Set<number>()
-      let maxStudent = 0
-      for (const r of rows.slice(1)) {
-        const n = parseInt(String(r[0] ?? '').replace(/[^0-9]/g, ''), 10)
-        if (!Number.isFinite(n) || n < 1 || n > 60) continue
-        for (let i = 1; i < r.length; i++) {
-          const ids = colMap[i]
-          if (!ids) continue
-          const lv = parseLevel(r[i])
-          if (lv === null) continue
-          for (const id of ids) entries.push([n, id, lv])
-          seen.add(n)
-          maxStudent = Math.max(maxStudent, n)
-        }
-      }
-      if (!entries.length) {
+      const imp = gradeEntriesFromRows(rows, ordered)
+      if (!imp.filled) {
         setImportInfo({ kind: 'warn', text: '채울 수 있는 칸을 찾지 못했습니다. 첫 줄은 "번호, 국어-[6국05-01], …" 형식이고 칸에는 매우잘함/잘함/보통/노력요함 또는 1~4가 들어가야 합니다.' })
         return
       }
-      if (maxStudent > N) setStudentCount(maxStudent)
-      setGradesBulk(entries)
+      if (imp.maxStudent > N) setStudentCount(imp.maxStudent)
+      setGradesBulk(imp.entries)
       setImportInfo({
-        kind: unmatched.length ? 'warn' : 'ok',
-        text: `${seen.size}명 · ${entries.length}칸을 채웠습니다.` + (unmatched.length ? ` 평가계획에서 찾지 못한 열: ${unmatched.join(', ')}` : ''),
+        kind: imp.unmatched.length ? 'warn' : 'ok',
+        text: `${imp.students.size}명 · ${imp.filled}칸을 채웠습니다. 표에 있는 학생의 빈 칸은 미평가로 보고 비웠습니다.` + (imp.unmatched.length ? ` 평가계획에서 찾지 못한 열: ${imp.unmatched.join(', ')}` : ''),
       })
       toast('성적표로 채웠습니다')
     } catch (e: unknown) {
@@ -258,7 +228,15 @@ export default function GradesPage() {
     if (!targets.length) return setError('수준을 하나 이상 입력한 학생이 없습니다.')
     const st = useStore.getState()
     const overwrite = st.results.filter((r) => targets.includes(r.student)).length
-    if (confirmOverwrite && overwrite && !confirm(`이미 생성된 ${overwrite}명의 평어를 새로 생성한 평어로 바꿉니다. 계속할까요?`)) return
+    // 성적이 없는 번호의 예전 결과는 지금 성적과 맞지 않으므로 함께 지웁니다
+    const drop = st.results.filter((r) => !targets.includes(r.student) && resultSync(plan, st.grades, st.studentCount, r) === 'orphan').map((r) => r.student)
+    const notes: string[] = []
+    if (confirmOverwrite && overwrite) notes.push(`이미 생성된 ${overwrite}명의 평어를 새로 생성한 평어로 바꿉니다.`)
+    const rewrite = st.results.filter((r) => targets.includes(r.student) && !r.error && resultSync(plan, st.grades, st.studentCount, r) === 'stale').map((r) => r.student)
+    if (!confirmOverwrite && rewrite.length) notes.push(`생성한 뒤 성적이 바뀐 ${rewrite.map((n) => `${n}번`).join(', ')}의 평어를 지금 성적으로 다시 씁니다.`)
+    if (drop.length) notes.push(`지금 성적이 없는 ${drop.map((n) => `${n}번`).join(', ')}의 예전 평어는 지웁니다.`)
+    if (notes.length && !confirm(`${notes.join('\n')}\n계속할까요?`)) return
+    if (drop.length) st.removeResults(drop)
     setError('')
     generateStudents({
       client, plan, grades: st.grades, students: targets, sentences, ending: settings.ending, existing: st.results,
@@ -508,6 +486,8 @@ export default function GradesPage() {
             <div className="flex-1 min-w-[220px]">
               <div className="font-bold">생성 준비</div>
               <div className="text-[12px] text-white/60">미선택 성취기준은 건너뜀 · 학생 1명당 요청 1회 · 번호만 전송 · 학생 간 문장 중복 없음</div>
+              {stale.length > 0 && <div className="text-[12px] text-accent mt-1">생성한 뒤 성적이 바뀐 학생 {stale.length}명 ({stale.map((n) => `${n}번`).join(', ')}) · "이어서 생성"을 누르면 지금 성적으로 다시 씁니다</div>}
+              {orphans.length > 0 && <div className="text-[12px] text-accent mt-1">성적이 없는데 예전 평어가 남은 번호: {orphans.map((n) => `${n}번`).join(', ')} · 생성할 때 함께 지웁니다</div>}
               {failed > 0 && <div className="text-[12px] text-accent mt-1">오류가 난 학생 {failed}명 · "이어서 생성"으로 다시 시도할 수 있습니다</div>}
               {error && <div className="text-[12px] text-accent mt-1">{error} {!client && <Link to="/settings" className="underline">설정으로 가기</Link>}</div>}
             </div>
@@ -521,7 +501,7 @@ export default function GradesPage() {
               </button>
             )}
             {canResume && (
-              <button type="button" className="btn !bg-transparent !text-white !border-white/30 hover:!border-white" onClick={() => start(remaining, false, runSentences ?? (two ? 2 : 1))} title={failed ? `오류 ${failed}명 포함` : undefined}>
+              <button type="button" className="btn !bg-transparent !text-white !border-white/30 hover:!border-white" onClick={() => start(remaining, false, runSentences ?? (two ? 2 : 1))} title={failed || stale.length ? `${[failed ? `오류 ${failed}명` : '', stale.length ? `성적 바뀜 ${stale.length}명` : ''].filter(Boolean).join(' · ')} 포함` : undefined}>
                 이어서 생성 (남은 {remaining.length}명{runSentences ? ` · ${runSentences}문장` : ''})
               </button>
             )}

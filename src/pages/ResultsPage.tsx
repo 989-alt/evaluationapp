@@ -8,6 +8,7 @@ import { downloadXlsx } from '@/lib/excel'
 import { buildSubjectPayloads, neisByteLimit } from '@/lib/neis'
 import { flatten, hash, neisBytes, splitSentences } from '@/lib/text'
 import { LEVEL_SHORT, type Standard, type StudentResult, type SubjectComment } from '@/lib/types'
+import { resultSync, type ResultSync } from '@/lib/sync'
 
 type View = 'student' | 'subject'
 interface Editing {
@@ -74,6 +75,8 @@ export default function ResultsPage() {
   const updateSubjectText = useStore((s) => s.updateSubjectText)
   const setNeisPayloads = useStore((s) => s.setNeisPayloads)
   const clearResults = useStore((s) => s.clearResults)
+  const removeResults = useStore((s) => s.removeResults)
+  const grades = useStore((s) => s.grades)
 
   const [view, setView] = useState<View>('student')
   const [subj, setSubj] = useState<string | null>(null)
@@ -89,6 +92,15 @@ export default function ResultsPage() {
   }, [plans, plan])
 
   const okResults = useMemo(() => results.filter((r) => !r.error), [results])
+  // 지금 성적과 맞지 않는 결과: stale(성적이 바뀜), orphan(성적이 없는 번호)
+  const syncMap = useMemo(() => {
+    const m = new Map<number, ResultSync>()
+    for (const r of results) m.set(r.student, resultSync(plan, grades, N, r))
+    return m
+  }, [results, plan, grades, N])
+  const staleList = results.filter((r) => !r.error && syncMap.get(r.student) === 'stale').map((r) => r.student)
+  const orphanList = results.filter((r) => syncMap.get(r.student) === 'orphan').map((r) => r.student)
+  const outOfSync = staleList.length + orphanList.filter((n) => okResults.some((r) => r.student === n)).length
   const errResults = useMemo(() => results.filter((r) => !!r.error), [results])
 
   // 교과 순서: 평가계획 순서 → 결과에만 있는 교과
@@ -131,7 +143,7 @@ export default function ResultsPage() {
   const passCount = paragraphs.filter((p) => issuesOf(p.student, p.sc.subject).length === 0).length
   const needCount = paragraphs.length - passCount
   const statusOf = (r: StudentResult): 'error' | 'check' | 'pass' =>
-    r.error ? 'error' : r.subjects.some((sc) => issuesOf(r.student, sc.subject).length > 0) ? 'check' : 'pass'
+    r.error ? 'error' : ['stale', 'orphan'].includes(syncMap.get(r.student) ?? '') || r.subjects.some((sc) => issuesOf(r.student, sc.subject).length > 0) ? 'check' : 'pass'
 
   const curSubj = subj && subjects.includes(subj) ? subj : (subjects[0] ?? null)
 
@@ -207,6 +219,7 @@ export default function ResultsPage() {
   const exportExcel = () => {
     if (!okResults.length) return toast('내보낼 평어가 없습니다')
     if (gen.running && !confirm('아직 생성 중입니다. 지금까지 끝난 학생만 Excel에 담습니다. 계속할까요?')) return
+    if (outOfSync && !confirm(`지금 성적과 맞지 않는 평어 ${outOfSync}명이 함께 담깁니다(성적 바뀜 ${staleList.length}명 · 성적 없음 ${orphanList.length}명). 계속할까요?`)) return
     // 오류 결과에만 있는 교과는 빈 열이 되므로 제외
     const okSubjects = subjects.filter((sub) => okResults.some((r) => r.subjects.some((x) => x.subject === sub && x.text.trim())))
     const used = new Set<string>(['학생별'])
@@ -244,6 +257,7 @@ export default function ResultsPage() {
     const notes: string[] = []
     if (gen.running) notes.push('아직 생성 중입니다. 지금까지 끝난 학생만 담습니다.')
     if (errResults.length) notes.push(`생성 오류 ${errResults.length}명은 제외됩니다.`)
+    if (outOfSync) notes.push(`지금 성적과 맞지 않는 평어 ${outOfSync}명이 함께 담깁니다(성적 바뀜 ${staleList.length}명 · 성적 없음 ${orphanList.length}명).`)
     if (errorParas) notes.push(`검사 오류(이름·허용되지 않는 문자 등)가 있는 문단 ${errorParas}개가 함께 담깁니다.`)
     if (notes.length && !confirm(`${notes.join('\n')}\n그대로 나이스 입력 목록에 담을까요?`)) return
     setNeisPayloads([...st.neisPayloads.filter((p) => p.kind !== 'subject'), ...payloads])
@@ -376,6 +390,18 @@ export default function ResultsPage() {
         </Alert>
       )}
 
+      {staleList.length > 0 && !gen.running && (
+        <Alert kind="warn">
+          생성한 뒤 성적이 바뀐 학생 {staleList.length}명 ({staleList.map((n) => `${n}번`).join(', ')}) · 아래 평어와 수준 표시는 예전 성적 기준입니다. 해당 학생을 다시 생성하거나 <Link to="/grades" className="underline font-bold">성적 입력</Link>의 "이어서 생성"을 쓰세요.
+        </Alert>
+      )}
+      {orphanList.length > 0 && !gen.running && (
+        <Alert kind="warn">
+          지금은 성적이 없는데 예전 평어가 남아 있는 번호: {orphanList.map((n) => `${n}번`).join(', ')}{' '}
+          <button type="button" className="underline font-bold cursor-pointer" onClick={() => { if (confirm(`${orphanList.map((n) => `${n}번`).join(', ')}의 예전 평어를 지울까요?`)) { setEditing(null); removeResults(orphanList) } }}>이 번호의 평어 지우기</button>
+        </Alert>
+      )}
+
       {/* 도구 모음 */}
       <Card className="px-6 py-4 flex flex-wrap items-center gap-x-5 gap-y-3">
         <div className="seg !bg-ground">
@@ -410,6 +436,8 @@ export default function ResultsPage() {
                 <h2 className="m-0 text-[17px] font-bold">{r.student}번 학생</h2>
                 <span className="text-[13px] text-muted">교과 {r.subjects.length}개 · 성취기준 {stdCount}개 · 총 {bytes} Bytes</span>
                 {r.error && <span className="pill lv-3">생성 오류</span>}
+                {!r.error && syncMap.get(r.student) === 'stale' && <span className="pill lv-2" title="생성한 뒤 성적이 바뀌었습니다. 다시 생성하세요">성적 바뀜 · 다시 생성 필요</span>}
+                {syncMap.get(r.student) === 'orphan' && <span className="pill lv-2" title="지금은 이 번호에 입력된 성적이 없습니다">성적 없음 · 예전 평어</span>}
                 <span className="flex-1" />
                 {regenButtons(r)}
               </div>
