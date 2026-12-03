@@ -491,6 +491,7 @@ export default function GradesPage() {
               {failed > 0 && <div className="text-[12px] text-accent mt-1">오류가 난 학생 {failed}명 · "이어서 생성"으로 다시 시도할 수 있습니다</div>}
               {error && <div className="text-[12px] text-accent mt-1">{error} {!client && <Link to="/settings" className="underline">설정으로 가기</Link>}</div>}
             </div>
+            {results.length > 0 && <Link to="/results" className="btn btn-sm !bg-transparent !text-white !border-white/30 hover:!border-white">생성된 평어 보기 ({results.filter((r) => !r.error).length}명)</Link>}
             <label className="flex items-center gap-2 text-[13px] cursor-pointer">
               <input type="checkbox" checked={two} onChange={(e) => setTwo(e.target.checked)} className="w-4 h-4 accent-accent" />
               성취기준당 2문장

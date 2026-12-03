@@ -10,10 +10,12 @@ import { LEVEL_KEYS, LEVEL_NAMES, type ModeAResult } from '@/lib/types'
 import { hash, sleep } from '@/lib/text'
 
 export function ModeSwitch({ mode }: { mode: 'A' | 'B' }) {
+  const n = useStore((s) => s.results.filter((r) => !r.error).length)
   return (
     <div className="seg">
       <Link to="/comments" className={`seg-item ${mode === 'A' ? 'seg-item-on' : ''}`}>방식 A · 성취기준별 예시</Link>
       <Link to="/grades" className={`seg-item ${mode === 'B' ? 'seg-item-on' : ''}`}>방식 B · 학생별 성적 → 평어</Link>
+      <Link to="/results" className="seg-item">생성된 평어{n ? ` ${n}명` : ''}</Link>
     </div>
   )
 }

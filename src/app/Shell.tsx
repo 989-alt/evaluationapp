@@ -11,13 +11,15 @@ const Icon = {
   person: <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>,
   layers: <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 3l9 5-9 5-9-5z" /><path d="M3 13l9 5 9-5" /></svg>,
   send: <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 12h12M12 6l6 6-6 6" /><path d="M20 4v16" /></svg>,
+  list: <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 6h11M9 12h11M9 18h11" /><path d="M3.5 6l1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2" /></svg>,
   help: <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.5V14M12 17h.01" /></svg>,
 }
 
 const NAV = [
   { to: '/settings', label: '설정', icon: Icon.settings },
   { to: '/plan', label: '평가계획', icon: Icon.plan },
-  { to: '/comments', label: '평어 생성', icon: Icon.pen, match: ['/comments', '/grades', '/results'] },
+  { to: '/comments', label: '평어 생성', icon: Icon.pen, match: ['/comments', '/grades'] },
+  { to: '/results', label: '생성된 평어', icon: Icon.list },
   { to: '/behavior', label: '행발', icon: Icon.person },
   { to: '/creative', label: '창체', icon: Icon.layers },
   { to: '/neis', label: '나이스 입력', icon: Icon.send },
@@ -27,6 +29,8 @@ export default function Shell() {
   const loc = useLocation()
   const guideSeen = useStore((s) => s.settings.guideSeen)
   const setSettings = useStore((s) => s.setSettings)
+  // 생성된 교과 평어가 있는 학생 수(오류 제외) → 레일 아이콘 배지
+  const resultCount = useStore((s) => s.results.filter((r) => !r.error).length)
   const [welcome, setWelcome] = useState(false)
   useEffect(() => {
     if (!guideSeen && loc.pathname !== '/guide') setWelcome(true)
@@ -55,8 +59,11 @@ export default function Shell() {
         {NAV.map((n) => {
           const active = (n.match ?? [n.to]).some((m) => loc.pathname.startsWith(m))
           return (
-            <NavLink key={n.to} to={n.to} aria-label={n.label} title={n.label} className={`w-12 h-12 rounded-2xl flex items-center justify-center transition ${active ? 'bg-ink text-white' : 'bg-surface text-ink hover:bg-white'}`}>
+            <NavLink key={n.to} to={n.to} aria-label={n.to === '/results' && resultCount ? `${n.label} ${resultCount}명` : n.label} title={n.to === '/results' && resultCount ? `${n.label} · ${resultCount}명` : n.label} className={`relative w-12 h-12 rounded-2xl flex items-center justify-center transition ${active ? 'bg-ink text-white' : 'bg-surface text-ink hover:bg-white'}`}>
               {n.icon}
+              {n.to === '/results' && resultCount > 0 && (
+                <span aria-hidden="true" className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-accent text-white text-[11px] font-bold leading-[18px] text-center">{resultCount}</span>
+              )}
             </NavLink>
           )
         })}
