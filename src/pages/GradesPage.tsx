@@ -98,7 +98,7 @@ export default function GradesPage() {
     return !!r && !r.error && resultSync(plan, grades, N, r) === 'stale'
   })
   // 지금은 성적이 없는데 예전 결과만 남은 번호
-  const orphans = results.filter((r) => resultSync(plan, grades, N, r) === 'orphan').map((r) => r.student)
+  const orphans = results.filter((r) => !entered.includes(r.student) && ['orphan', 'other'].includes(resultSync(plan, grades, N, r))).map((r) => r.student)
   // 이어서 생성: 결과가 없거나, 오류가 났거나, 성적이 바뀐 학생
   const remaining = entered.filter((n) => {
     const r = results.find((x) => x.student === n)
@@ -229,12 +229,12 @@ export default function GradesPage() {
     const st = useStore.getState()
     const overwrite = st.results.filter((r) => targets.includes(r.student)).length
     // 성적이 없는 번호의 예전 결과는 지금 성적과 맞지 않으므로 함께 지웁니다
-    const drop = st.results.filter((r) => !targets.includes(r.student) && resultSync(plan, st.grades, st.studentCount, r) === 'orphan').map((r) => r.student)
+    const drop = st.results.filter((r) => !targets.includes(r.student) && ['orphan', 'other'].includes(resultSync(plan, st.grades, st.studentCount, r))).map((r) => r.student)
     const notes: string[] = []
     if (confirmOverwrite && overwrite) notes.push(`이미 생성된 ${overwrite}명의 평어를 새로 생성한 평어로 바꿉니다.`)
     const rewrite = st.results.filter((r) => targets.includes(r.student) && !r.error && resultSync(plan, st.grades, st.studentCount, r) === 'stale').map((r) => r.student)
     if (!confirmOverwrite && rewrite.length) notes.push(`생성한 뒤 성적이 바뀐 ${rewrite.map((n) => `${n}번`).join(', ')}의 평어를 지금 성적으로 다시 씁니다.`)
-    if (drop.length) notes.push(`지금 성적이 없는 ${drop.map((n) => `${n}번`).join(', ')}의 예전 평어는 지웁니다.`)
+    if (drop.length) notes.push(`지금 평가계획에 성적이 없는 ${drop.map((n) => `${n}번`).join(', ')}의 예전 평어는 지웁니다.`)
     if (notes.length && !confirm(`${notes.join('\n')}\n계속할까요?`)) return
     if (drop.length) st.removeResults(drop)
     setError('')

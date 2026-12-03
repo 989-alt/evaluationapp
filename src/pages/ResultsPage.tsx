@@ -100,6 +100,16 @@ export default function ResultsPage() {
   }, [results, plan, grades, N])
   const staleList = results.filter((r) => !r.error && syncMap.get(r.student) === 'stale').map((r) => r.student)
   const orphanList = results.filter((r) => syncMap.get(r.student) === 'orphan').map((r) => r.student)
+  // 지금 쓰는 평가계획이 아닌 계획으로 만든 결과
+  const otherList = results.filter((r) => syncMap.get(r.student) === 'other').map((r) => r.student)
+  const nums = (list: number[]) => list.map((n) => `${n}번`).join(', ')
+  const removeStudents = (list: number[], what: string) => {
+    if (gen.running) return toast('생성 중에는 지울 수 없습니다')
+    if (!list.length || !confirm(`${nums(list)}의 ${what} 지울까요? 되돌릴 수 없습니다.`)) return
+    setEditing(null)
+    removeResults(list)
+    toast(`${list.length}명의 평어를 지웠습니다`)
+  }
   const outOfSync = staleList.length + orphanList.filter((n) => okResults.some((r) => r.student === n)).length
   const errResults = useMemo(() => results.filter((r) => !!r.error), [results])
 
@@ -143,7 +153,7 @@ export default function ResultsPage() {
   const passCount = paragraphs.filter((p) => issuesOf(p.student, p.sc.subject).length === 0).length
   const needCount = paragraphs.length - passCount
   const statusOf = (r: StudentResult): 'error' | 'check' | 'pass' =>
-    r.error ? 'error' : ['stale', 'orphan'].includes(syncMap.get(r.student) ?? '') || r.subjects.some((sc) => issuesOf(r.student, sc.subject).length > 0) ? 'check' : 'pass'
+    r.error ? 'error' : ['stale', 'orphan', ...(plan ? ['other'] : [])].includes(syncMap.get(r.student) ?? '') || r.subjects.some((sc) => issuesOf(r.student, sc.subject).length > 0) ? 'check' : 'pass'
 
   const curSubj = subj && subjects.includes(subj) ? subj : (subjects[0] ?? null)
 
@@ -398,7 +408,13 @@ export default function ResultsPage() {
       {orphanList.length > 0 && !gen.running && (
         <Alert kind="warn">
           지금은 성적이 없는데 예전 평어가 남아 있는 번호: {orphanList.map((n) => `${n}번`).join(', ')}{' '}
-          <button type="button" className="underline font-bold cursor-pointer" onClick={() => { if (confirm(`${orphanList.map((n) => `${n}번`).join(', ')}의 예전 평어를 지울까요?`)) { setEditing(null); removeResults(orphanList) } }}>이 번호의 평어 지우기</button>
+          <button type="button" className="underline font-bold cursor-pointer" onClick={() => removeStudents(orphanList, '예전 평어를')}>이 번호의 평어 지우기</button>
+        </Alert>
+      )}
+      {plan && otherList.length > 0 && !gen.running && (
+        <Alert kind="warn">
+          지금 쓰는 평가계획이 아닌 다른 평가계획으로 만든 평어가 남아 있습니다: {nums(otherList)}{' '}
+          <button type="button" className="underline font-bold cursor-pointer" onClick={() => removeStudents(otherList, '평어를')}>이 번호의 평어 지우기</button>
         </Alert>
       )}
 
@@ -438,8 +454,10 @@ export default function ResultsPage() {
                 {r.error && <span className="pill lv-3">생성 오류</span>}
                 {!r.error && syncMap.get(r.student) === 'stale' && <span className="pill lv-2" title="생성한 뒤 성적이 바뀌었습니다. 다시 생성하세요">성적 바뀜 · 다시 생성 필요</span>}
                 {syncMap.get(r.student) === 'orphan' && <span className="pill lv-2" title="지금은 이 번호에 입력된 성적이 없습니다">성적 없음 · 예전 평어</span>}
+                {plan && syncMap.get(r.student) === 'other' && <span className="pill lv-2" title="지금 쓰는 평가계획이 아닌 계획으로 만든 평어입니다">다른 평가계획 · 예전 평어</span>}
                 <span className="flex-1" />
                 {regenButtons(r)}
+                <button type="button" className="btn btn-sm hover:!border-lv3-ink hover:!text-lv3-ink" disabled={gen.running} onClick={() => removeStudents([r.student], '평어를')} title="이 학생의 평어를 결과에서 지웁니다">이 학생 삭제</button>
               </div>
               {r.error && (
                 <div className="px-6 pb-4">
