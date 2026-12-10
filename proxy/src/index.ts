@@ -57,11 +57,6 @@ function json(status: number, data: unknown, headers: Record<string, string>) {
 
 const apiError = (status: number, type: string, message: string, h: Record<string, string>) => json(status, { type: 'error', error: { type, message } }, h)
 
-async function sha256(s: string) {
-  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))
-  return [...new Uint8Array(d)].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('')
-}
-
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url)
@@ -75,9 +70,8 @@ export default {
     if (!DEVICE_RE.test(device)) return apiError(400, 'invalid_request_error', '기기 식별값이 없습니다', h)
     if (Number(req.headers.get('content-length') ?? 0) > MAX_BODY) return apiError(413, 'request_too_large', '파일이 너무 큽니다(32MB 이하)', h)
 
-    const ipHash = await sha256(req.headers.get('CF-Connecting-IP') ?? 'unknown')
     const now = new Date()
-    const keys = budgetKeys(device, ipHash, now)
+    const keys = budgetKeys(now)
     const budget = env.BUDGET.get(env.BUDGET.idFromName('global'))
     // shortcut: 확인과 차감 사이에 동시 요청이 몇 건 더 통과할 수 있음(건당 수 센트). 정확히 막아야 하면 예약 차감으로 바꿀 것
     if (await budget.blocked(keys)) return apiError(402, 'budget_exceeded', BUDGET_MESSAGE, h)
