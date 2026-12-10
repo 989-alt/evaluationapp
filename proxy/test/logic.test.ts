@@ -7,12 +7,11 @@ test('KST 기준 날짜: UTC 15시는 다음 날', () => {
   assert.deepEqual(kstPeriods(new Date('2026-11-30T14:59:59Z')), { day: '2026-11-30', month: '2026-11' })
 })
 
-test('한도 키 5개와 값', () => {
-  const k = budgetKeys('dev-aaaaaaaaaaaaaaaa', 'ip1', new Date('2026-11-22T03:00:00Z'))
-  assert.deepEqual(k.map((x) => [x.key, x.limit]), [
-    ['m:2026-11', 150], ['d:2026-11-22', 11], ['dd:dev-aaaaaaaaaaaaaaaa:2026-11-22', 1], ['dm:dev-aaaaaaaaaaaaaaaa:2026-11', 2.5], ['id:ip1:2026-11-22', 5],
-  ])
+test('한도는 전체 한 달·하루 두 개뿐(기기·IP 한도 없음)', () => {
+  const k = budgetKeys(new Date('2026-11-22T03:00:00Z'))
+  assert.deepEqual(k.map((x) => [x.key, x.limit]), [['m:2026-11', 150], ['d:2026-11-22', 11]])
   assert.equal(LIMITS.month, 150)
+  assert.deepEqual(Object.keys(LIMITS), ['month', 'day'])
 })
 
 test('비용: Sonnet 단가, 음수·누락 무시', () => {

@@ -5,12 +5,10 @@ export const MODEL = 'claude-sonnet-5-5'
 export const PRICE = { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 }
 export const MAX_TOKENS = 16000
 
+// 기기·IP별 한도는 두지 않습니다(운영자 결정). 한 달 지출 상한은 Anthropic Console에도 걸려 있습니다
 export const LIMITS = {
   month: 150, // 전체 한 달
   day: 11, // 전체 하루
-  deviceDay: 1, // 기기 하루
-  deviceMonth: 2.5, // 기기 한 달
-  ipDay: 5, // IP 하루(학교는 한 IP를 여러 교사가 같이 쓰므로 기기보다 넉넉히)
 } as const
 
 export const BUDGET_MESSAGE = '사용량 초과로 개별 API 키 준비가 필요합니다.'
@@ -26,14 +24,11 @@ export interface BudgetKey {
   limit: number
 }
 
-export function budgetKeys(device: string, ipHash: string, now: Date): BudgetKey[] {
+export function budgetKeys(now: Date): BudgetKey[] {
   const { day, month } = kstPeriods(now)
   return [
     { key: `m:${month}`, limit: LIMITS.month },
     { key: `d:${day}`, limit: LIMITS.day },
-    { key: `dd:${device}:${day}`, limit: LIMITS.deviceDay },
-    { key: `dm:${device}:${month}`, limit: LIMITS.deviceMonth },
-    { key: `id:${ipHash}:${day}`, limit: LIMITS.ipDay },
   ]
 }
 
