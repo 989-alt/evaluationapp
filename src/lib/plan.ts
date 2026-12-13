@@ -11,13 +11,14 @@ interface RawPlan {
   warnings?: string[]
 }
 
-export function normalizePlan(raw: RawPlan, fileName: string): EvalPlan {
+/** levelCount: 지금 성적 단계 수. 기준 문장 배열을 이 길이로 맞춥니다 */
+export function normalizePlan(raw: RawPlan, fileName: string, levelCount = 4): EvalPlan {
   const standards: Standard[] = []
   const warnings: string[] = [...(raw.warnings ?? [])]
   for (const subj of raw.subjects ?? []) {
     for (const st of subj.standards ?? []) {
-      const c = Array.isArray(st.criteria) ? st.criteria.map((x) => String(x ?? '').trim()) : []
-      while (c.length < 4) c.push('')
+      const c = Array.isArray(st.criteria) ? st.criteria.map((x) => String(x ?? '').trim()).slice(0, levelCount) : []
+      while (c.length < levelCount) c.push('')
       if (c.some((x) => !x)) warnings.push(`${st.code ?? ''} 기준 문장이 비어 있는 수준이 있습니다`)
       standards.push({
         id: uid(),
@@ -29,7 +30,7 @@ export function normalizePlan(raw: RawPlan, fileName: string): EvalPlan {
         element: st.element ? String(st.element).trim() : undefined,
         method: st.method ? String(st.method).trim() : undefined,
         period: st.period ? String(st.period).trim() : undefined,
-        criteria: [c[0], c[1], c[2], c[3]],
+        criteria: c,
       })
     }
   }
@@ -55,16 +56,13 @@ export function subjectsOf(plan: EvalPlan): string[] {
   return seen
 }
 
-export function emptyStandard(subject: string): Standard {
-  return { id: uid(), subject, code: '', text: '', criteria: ['', '', '', ''] }
+export function emptyStandard(subject: string, levelCount = 4): Standard {
+  return { id: uid(), subject, code: '', text: '', criteria: Array.from({ length: levelCount }, () => '') }
 }
 
 const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === 'object' && !Array.isArray(x)
-const four = (c: unknown): Standard['criteria'] => {
-  const a = Array.isArray(c) ? c.map((x) => String(x ?? '')) : []
-  while (a.length < 4) a.push('')
-  return [a[0], a[1], a[2], a[3]]
-}
+/** 기준 문장 배열. 길이는 그대로 둡니다(단계 수와 다르면 criterionAt이 대응) */
+const strings = (c: unknown): string[] => (Array.isArray(c) ? c.map((x) => String(x ?? '')) : [])
 
 /**
  * 저장되었거나 불러온 평가계획의 빠진 필드를 채웁니다(id는 유지).
@@ -86,7 +84,7 @@ export function repairPlan(p: any): EvalPlan {
       subject: String(s.subject || '기타'),
       code: String(s.code ?? ''),
       text: String(s.text ?? ''),
-      criteria: four(s.criteria),
+      criteria: strings(s.criteria),
     })),
     creative: (Array.isArray(src.creative) ? src.creative : []).filter(isObj).map((c: Record<string, any>) => ({
       ...c,

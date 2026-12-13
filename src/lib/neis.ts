@@ -1,4 +1,5 @@
-import { LEVEL_SHORT, type EvalPlan, type NeisPayload, type Standard, type StudentResult } from './types'
+import type { EvalPlan, NeisPayload, Standard, StudentResult } from './types'
+import { DEFAULT_LEVELS, criterionAt } from './levels'
 import type { ValidateOptions } from './validate'
 
 /**
@@ -20,7 +21,7 @@ export function neisByteLimit(kind: NeisPayload['kind'], behaviorBytes: number):
  * - standards: 결과의 standardIds/levels를 평가계획 성취기준에 대응시킵니다(찾지 못한 성취기준은 건너뜀).
  * `extra`에는 다른 평가계획의 성취기준을 넘겨 계획이 바뀐 경우에도 코드를 찾을 수 있게 합니다.
  */
-export function buildSubjectPayloads(plan: EvalPlan | null, results: StudentResult[], extra: Standard[] = []): NeisPayload[] {
+export function buildSubjectPayloads(plan: EvalPlan | null, results: StudentResult[], extra: Standard[] = [], levels: string[] = DEFAULT_LEVELS): NeisPayload[] {
   const byId = new Map<string, Standard>()
   for (const s of extra) byId.set(s.id, s)
   for (const s of plan?.standards ?? []) byId.set(s.id, s)
@@ -44,8 +45,8 @@ export function buildSubjectPayloads(plan: EvalPlan | null, results: StudentResu
       sc.standardIds.forEach((id, i) => {
         const std = byId.get(id)
         const level = sc.levels[i]
-        if (!std || level === undefined) return
-        standards.push({ code: std.code, level: LEVEL_SHORT[level], criterion: std.criteria[level] ?? '' })
+        if (!std || level === undefined || levels[level] === undefined) return
+        standards.push({ code: std.code, level: levels[level], criterion: criterionAt(std.criteria, level, levels.length) })
       })
       rows.push({ student: r.student, text, standards })
     }

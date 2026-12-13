@@ -1,8 +1,7 @@
-export type Level = 0 | 1 | 2 | 3
-export const LEVEL_NAMES = ['매우 잘함', '잘함', '보통', '노력 요함'] as const
-export const LEVEL_SHORT = ['매우잘함', '잘함', '보통', '노력요함'] as const
-export const LEVEL_KEYS = ['veryGood', 'good', 'average', 'needsEffort'] as const
-export type LevelKey = (typeof LEVEL_KEYS)[number]
+/** 성취 수준: 설정의 단계 목록(settings.levels)에서의 순번. 0이 가장 높은 단계 */
+export type Level = number
+/** 예전 방식 A 결과의 수준 키(저장 데이터 이전에만 씀) */
+export const LEGACY_LEVEL_KEYS = ['veryGood', 'good', 'average', 'needsEffort'] as const
 
 export interface Standard {
   id: string
@@ -14,7 +13,8 @@ export interface Standard {
   element?: string // 평가 요소
   method?: string // 평가 방법
   period?: string // 시기
-  criteria: [string, string, string, string] // 매우잘함, 잘함, 보통, 노력요함
+  /** 단계별 평가 기준 문장(단계 순서). 단계 수와 다르면 lib/levels의 criterionAt으로 대응합니다 */
+  criteria: string[]
 }
 
 export interface CreativeArea {
@@ -61,6 +61,8 @@ export interface Settings {
   subjectBytes: number
   persistResults: boolean
   guideSeen: boolean
+  /** 성적 단계 이름(높은 순). 기본 매우잘함·잘함·보통·노력요함 */
+  levels: string[]
 }
 
 // 방식 A 결과
@@ -68,7 +70,10 @@ export interface ModeAResult {
   standardId: string
   code: string
   text: string
-  levels: Record<LevelKey, string[]>
+  /** 단계 순서대로의 예시 평어 */
+  levels: string[][]
+  /** 생성할 때의 단계 이름 */
+  levelNames: string[]
 }
 
 // 방식 B

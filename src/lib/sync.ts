@@ -1,4 +1,5 @@
 import type { EvalPlan, GradeMap, Level, Standard, StudentResult } from './types'
+import { DEFAULT_LEVELS, parseLevelCell } from './levels.ts'
 
 /**
  * 생성된 결과가 지금 입력된 성적과 맞는지.
@@ -36,17 +37,6 @@ export function resultSync(plan: EvalPlan | null, grades: GradeMap, studentCount
 
 // ---------- Excel 성적표 ----------
 
-const SHORT = ['매우잘함', '잘함', '보통', '노력요함']
-
-function parseLevel(v: string): Level | null {
-  const s = String(v ?? '').replace(/\s+/g, '')
-  if (!s) return null
-  const byName = SHORT.indexOf(s)
-  if (byName >= 0) return byName as Level
-  if (/^[1-4]$/.test(s)) return (Number(s) - 1) as Level
-  return null
-}
-
 const normHeader = (s: string) => String(s ?? '').replace(/[\s[\]]/g, '')
 
 export interface GradeImport {
@@ -69,7 +59,7 @@ export interface GradeImport {
  * (예전에는 빈 칸을 건너뛰어, 앞서 넣어 둔 성적이 그대로 남았습니다.)
  * 알아볼 수 없는 값이 든 칸은 건드리지 않습니다.
  */
-export function gradeEntriesFromRows(rows: string[][], ordered: Standard[]): GradeImport {
+export function gradeEntriesFromRows(rows: string[][], ordered: Standard[], levels: string[] = DEFAULT_LEVELS): GradeImport {
   const header = rows[0] ?? []
   const colMap: Array<string[] | null> = header.map((h, i) => {
     if (i === 0) return null
@@ -90,7 +80,7 @@ export function gradeEntriesFromRows(rows: string[][], ordered: Standard[]): Gra
       const ids = colMap[i]
       if (!ids) continue
       const cell = String(r[i] ?? '').trim()
-      const lv = parseLevel(cell)
+      const lv = parseLevelCell(cell, levels)
       if (lv === null && cell) continue // 알 수 없는 값
       for (const id of ids) out.entries.push([n, id, lv])
       if (lv === null) out.cleared += ids.length

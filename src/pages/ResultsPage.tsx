@@ -7,7 +7,7 @@ import { validateComment, hasErrors, type Issue } from '@/lib/validate'
 import { downloadXlsx } from '@/lib/excel'
 import { buildSubjectPayloads, neisByteLimit } from '@/lib/neis'
 import { flatten, hash, neisBytes, splitSentences } from '@/lib/text'
-import { LEVEL_SHORT, type Standard, type StudentResult, type SubjectComment } from '@/lib/types'
+import type { Standard, StudentResult, SubjectComment } from '@/lib/types'
 import { resultSync, type ResultSync } from '@/lib/sync'
 
 type View = 'student' | 'subject'
@@ -70,6 +70,7 @@ export default function ResultsPage() {
   const navigate = useNavigate()
   const gen = useGenState()
   const settings = useStore((s) => s.settings)
+  const levels = settings.levels
   const N = useStore((s) => s.studentCount)
   const results = useStore((s) => s.results)
   const updateSubjectText = useStore((s) => s.updateSubjectText)
@@ -219,7 +220,7 @@ export default function ResultsPage() {
     sc.standardIds
       .map((id, i) => {
         const lv = sc.levels[i]
-        const name = lv === undefined ? '' : LEVEL_SHORT[lv]
+        const name = lv === undefined ? '' : (levels[lv] ?? '지운 단계')
         const code = stdById.get(id)?.code
         return code ? `${code} ${name}` : name
       })
@@ -261,7 +262,7 @@ export default function ResultsPage() {
   // ---------- 나이스로 보내기 ----------
   const sendNeis = () => {
     const st = useStore.getState()
-    const payloads = buildSubjectPayloads(plan, st.results, plans.flatMap((p) => p.standards))
+    const payloads = buildSubjectPayloads(plan, st.results, plans.flatMap((p) => p.standards), st.settings.levels)
     if (!payloads.length) return toast('나이스로 보낼 평어가 없습니다')
     const errorParas = paragraphs.filter((p) => hasErrors(issuesOf(p.student, p.sc.subject))).length
     const notes: string[] = []
