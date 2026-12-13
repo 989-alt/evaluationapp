@@ -1,5 +1,5 @@
 import type { Level, Standard } from '@/lib/types'
-import { LEVEL_NAMES } from '@/lib/types'
+import { DEFAULT_LEVELS, criterionAt, levelBand, levelName } from '@/lib/levels'
 
 export const SYSTEM_TEACHER = `당신은 한국 초등학교 담임 교사의 학교생활기록부 작성을 돕는 보조자입니다. 반드시 요청된 JSON만 출력합니다. 설명, 머리말, 코드펜스를 붙이지 않습니다.`
 
@@ -28,12 +28,13 @@ export const COMMON_RULES = `- 주어(학생 이름, "학생은" 등)는 쓰지 
 - 사람 이름, 학교 이름, 지역 이름을 쓰지 않습니다.
 ${STYLE_RULES}`
 
-export const PLAN_EXTRACT_PROMPT = `첨부된 "교수학습 및 평가 계획" 문서에서 평가 항목을 빠짐없이 추출하여 아래 JSON 하나로만 출력하세요.
+/** levels: 지금 쓰는 성적 단계 이름(높은 순) */
+export const planExtractPrompt = (levels: string[] = DEFAULT_LEVELS) => `첨부된 "교수학습 및 평가 계획" 문서에서 평가 항목을 빠짐없이 추출하여 아래 JSON 하나로만 출력하세요.
 
 규칙:
 - subjects: 문서의 교과 순서를 유지합니다. 교과명은 "국어", "도덕", "사회", "수학", "과학", "실과", "체육", "음악", "미술", "영어" 등 문서 표기 그대로.
 - 각 성취기준(standards)마다 다음을 채웁니다. code는 "[6국05-01]" 같은 대괄호 코드. 한 칸에 코드가 두 개 이상이면 하나의 항목으로 묶고 code에 모두 적고 warnings에 그 사실을 적습니다.
-- criteria는 반드시 4개 문자열 배열, 순서는 [매우잘함, 잘함, 보통, 노력요함]. 문서가 3단계뿐이면 빈 문자열로 두지 말고 가장 가까운 수준의 문장을 복사하고 warnings에 적습니다.
+- criteria는 반드시 ${levels.length}개 문자열 배열, 순서는 [${levels.join(', ')}](높은 수준부터). 문서의 수준 수가 이와 다르면 빈 문자열로 두지 말고 위치가 가장 가까운 수준의 문장을 옮기고 warnings에 적습니다.
 - 문장은 문서 그대로 옮기되 줄바꿈으로 끊긴 단어는 이어 붙입니다.
 - creative(창의적 체험활동): 영역(자율/동아리/진로)별 목표, 평가 요소 목록, 평가 방법, 시기.
 
@@ -55,7 +56,7 @@ export const PLAN_EXTRACT_PROMPT = `첨부된 "교수학습 및 평가 계획" �
           "element": "평가 요소",
           "method": "수업·평가 방법 (대괄호 안의 평가 방법만, 예: 정의적 능력 평가, 논술형)",
           "period": "9월",
-          "criteria": ["매우잘함 기준", "잘함 기준", "보통 기준", "노력요함 기준"]
+          "criteria": [${levels.map((l) => JSON.stringify(`${l} 기준`)).join(', ')}]
         }
       ]
     }
@@ -66,32 +67,43 @@ export const PLAN_EXTRACT_PROMPT = `첨부된 "교수학습 및 평가 계획" �
   "warnings": ["검토가 필요한 항목 설명"]
 }`
 
-/** 성취 수준을 강조 부사가 아니라 학생이 한 행동의 내용으로 드러내는 기준 */
-const LEVEL_TONE = `   - 매우 잘함: 스스로 해내고 배운 것을 다른 상황에 적용하거나 자기 생각을 더한 모습을 씁니다. "매우"나 "탁월하게"를 되풀이하지 말고 무엇을 어떻게 해냈는지로 수준을 드러냅니다.
-   - 잘함: 배운 내용을 정확하게 알맞게 해낸 모습을 씁니다. "매우" 같은 최상급은 쓰지 않습니다.
-   - 보통: 기본 내용은 이해하고 해냈으나 일부가 부족한 모습을 씁니다. "대체로", "어느 정도" 가운데 하나만 쓰고 학생이 실제로 한 행동을 중심으로 담백하게 씁니다.
-   - 노력 요함: 선생님의 안내나 친구의 도움을 받아 해낸 기초적인 행동 하나를 짧고 쉬운 말로 씁니다. 어려운 개념어를 쓰지 않고 격려하는 어조로 씁니다.`
+/** 단계 위치(색 띠와 같은 네 갈래)별 어조. 수준을 강조 부사가 아니라 학생이 한 행동의 내용으로 드러냅니다 */
+const TONE_BY_BAND = [
+  '스스로 해내고 배운 것을 다른 상황에 적용하거나 자기 생각을 더한 모습을 씁니다. "매우"나 "탁월하게"를 되풀이하지 말고 무엇을 어떻게 해냈는지로 수준을 드러냅니다.',
+  '배운 내용을 정확하게 알맞게 해낸 모습을 씁니다. "매우" 같은 최상급은 쓰지 않습니다.',
+  '기본 내용은 이해하고 해냈으나 일부가 부족한 모습을 씁니다. "대체로", "어느 정도" 가운데 하나만 쓰고 학생이 실제로 한 행동을 중심으로 담백하게 씁니다.',
+  '선생님의 안내나 친구의 도움을 받아 해낸 기초적인 행동 하나를 짧고 쉬운 말로 씁니다. 어려운 개념어를 쓰지 않고 격려하는 어조로 씁니다.',
+]
 
-export function modeAPrompt(stds: Standard[], counts: [number, number, number, number], sentences: 1 | 2, ending: '함' | '하였음') {
+/** 성적 단계 설명. 단계 수와 이름은 사용자가 정합니다 */
+export function levelTone(levels: string[] = DEFAULT_LEVELS) {
+  const n = levels.length
+  const scale = `   - 성취 수준은 모두 ${n}단계이며 높은 순서대로 ${levels.map((l) => `"${l}"`).join(' > ')}입니다. 단계 이름을 문장에 그대로 쓰지 않습니다.`
+  return [scale, ...levels.map((l, i) => `   - ${l}: ${TONE_BY_BAND[levelBand(i, n)]}`)].join('\n')
+}
+
+export function modeAPrompt(stds: Standard[], counts: number[], sentences: 1 | 2, ending: '함' | '하였음', levels: string[] = DEFAULT_LEVELS) {
+  const n = levels.length
   const items = stds.map((s) => ({
     standardId: s.id, code: s.code, text: s.text, element: s.element,
-    criteria: { veryGood: s.criteria[0], good: s.criteria[1], average: s.criteria[2], needsEffort: s.criteria[3] },
+    criteria: Object.fromEntries(levels.map((l, i) => [l, criterionAt(s.criteria, i, n)])),
   }))
+  const want = levels.map((l, i) => ({ l, c: counts[i] ?? 0 })).filter((x) => x.c > 0)
   return `다음 성취기준들에 대해 수준별 예시 평어(교과학습발달상황 세부능력 및 특기사항 문장)를 생성하세요.
 
 [입력]
 ${JSON.stringify(items, null, 1)}
 
 [규칙]
-- 각 성취기준마다 수준별 개수: 매우잘함 ${counts[0]}개, 잘함 ${counts[1]}개, 보통 ${counts[2]}개, 노력요함 ${counts[3]}개. 개수를 정확히 지킵니다.
+- 각 성취기준마다 수준별 개수: ${want.map((x) => `${x.l} ${x.c}개`).join(', ')}. 개수를 정확히 지키고, 여기에 없는 수준은 빈 배열로 둡니다.
 - 각 평어는 ${sentences === 1 ? '1문장' : '2문장'}입니다. 해당 수준의 criteria 문장을 근거로 하되 그대로 베끼지 말고 쉬운 말로 바꿔 씁니다.
-${LEVEL_TONE}
+${levelTone(levels)}
 - 같은 수준 안의 문장끼리는 문장 구조나 눈여겨본 행동이 서로 달라야 합니다. 평가 요소(element)에 드러난 구체적 활동을 활용합니다.
 - ${endingRule(ending)}
 ${COMMON_RULES}
 
 [출력(JSON만)]
-{ "items": [{ "standardId": "...", "levels": { "veryGood": ["..."], "good": ["..."], "average": ["..."], "needsEffort": ["..."] } }] }`
+{ "items": [{ "standardId": "...", "levels": { ${levels.map((l) => `${JSON.stringify(l)}: ["..."]`).join(', ')} } }] }`
 }
 
 export interface StudentSubjectInput {
@@ -99,11 +111,11 @@ export interface StudentSubjectInput {
   items: Array<{ standardId: string; code: string; text: string; element?: string; level: Level; criterion: string }>
 }
 
-export function modeBPrompt(student: number, subjects: StudentSubjectInput[], sentences: 1 | 2, ending: '함' | '하였음', avoid: string[], targetBytes = 700) {
+export function modeBPrompt(student: number, subjects: StudentSubjectInput[], sentences: 1 | 2, ending: '함' | '하였음', avoid: string[], targetBytes = 700, levels: string[] = DEFAULT_LEVELS) {
   const targetChars = Math.round(targetBytes / 3)
   const data = subjects.map((s) => ({
     subject: s.subject,
-    standards: s.items.map((it) => ({ code: it.code, standard: it.text, element: it.element, level: LEVEL_NAMES[it.level], criterion: it.criterion })),
+    standards: s.items.map((it) => ({ code: it.code, standard: it.text, element: it.element, level: levelName(levels, it.level), criterion: it.criterion })),
   }))
   return `학생 ${student}번의 교과별 "학기말 종합의견(교과학습발달상황)"을 작성하세요.
 
@@ -112,8 +124,8 @@ ${JSON.stringify(data, null, 1)}
 
 [작성 규칙]
 1. 교과마다 하나의 문단을 씁니다. 그 교과의 성취기준마다 ${sentences === 1 ? '정확히 1문장' : '정확히 2문장'}을 쓰고, 성취기준 순서대로 이어 붙여 한 문단(줄바꿈 없음)으로 만듭니다. 교과 문단 하나의 분량은 공백 포함 ${targetChars}자(한글 1자 = 3Byte 기준 약 ${targetBytes}Byte)를 넘지 않게 합니다. 성취기준이 많은 교과는 문장을 더 짧게 씁니다. 성취기준이 적어 분량이 남아도 문장을 늘이거나 수식어를 덧붙여 채우지 않습니다. 문장 수와 문장 길이 규칙이 분량보다 먼저입니다.
-2. 각 문장은 해당 성취기준의 level(성취 수준)과 criterion(평가 기준 문장)을 근거로 합니다. criterion을 그대로 베끼지 말고 쉬운 말로 자연스럽게 바꿔 쓰며, 입력에 없는 성취기준이나 교과의 문장은 쓰지 않습니다.
-${LEVEL_TONE}
+2. 각 문장은 해당 성취기준의 level(성취 수준)과 criterion(평가 기준 문장)을 근거로 합니다. criterion을 그대로 베끼지 말고 쉬운 말로 자연스럽게 바꿔 쓰며, 입력에 없는 성취기준이나 교과의 문장은 쓰지 않습니다. criterion이 비어 있으면 성취기준과 수준만으로 씁니다.
+${levelTone(levels)}
 3. ${endingRule(ending)}
 ${COMMON_RULES}
 ${avoid.length ? `4. 다음 문장들은 다른 학생에게 이미 쓴 문장입니다. 같은 문장이나 어순만 바꾼 문장을 쓰지 말고 표현을 달리하세요:\n${avoid.map((a) => '- ' + a).join('\n')}` : ''}

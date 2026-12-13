@@ -6,10 +6,11 @@ import { useActivePlan, useClient, useStore } from '@/store'
 import { abortGeneration, generateStudents, useGenState } from '@/llm/generateModeB'
 import { subjectsOf } from '@/lib/plan'
 import { downloadXlsx, readXlsxRows } from '@/lib/excel'
-import { LEVEL_NAMES, LEVEL_SHORT, type Level, type Standard } from '@/lib/types'
+import type { Level, Standard } from '@/lib/types'
 import { gradeEntriesFromRows, resultSync } from '@/lib/sync'
+import { criterionAt, levelClass } from '@/lib/levels'
+import { LevelEditor } from '@/components/LevelEditor'
 
-const LEVELS: Level[] = [0, 1, 2, 3]
 type View = 'student' | 'standard'
 
 function isTextInput(t: EventTarget | null) {
@@ -27,11 +28,15 @@ function ownsEnter(t: EventTarget | null) {
   return !!t.closest('button, a, summary, [role=button]')
 }
 
-/** 4단계 수준 버튼 묶음. 선택된 수준을 다시 누르면 해제 */
-function LevelButtons({ value, onChange, compact = false, label }: { value: Level | undefined; onChange: (l: Level | null) => void; compact?: boolean; label: string }) {
+/** 키 입력 → 단계 순번(1부터). 단계 수 밖이면 null */
+const keyLevel = (key: string, n: number): Level | null => (/^[1-9]$/.test(key) && Number(key) <= n ? Number(key) - 1 : null)
+
+/** 수준 버튼 묶음. 선택된 수준을 다시 누르면 해제 */
+function LevelButtons({ levels, value, onChange, compact = false, label }: { levels: string[]; value: Level | undefined; onChange: (l: Level | null) => void; compact?: boolean; label: string }) {
+  const n = levels.length
   return (
-    <div className="flex gap-1.5 shrink-0" role="group" aria-label={label}>
-      {LEVELS.map((l) => {
+    <div className="flex flex-wrap gap-1.5 shrink-0" role="group" aria-label={label}>
+      {levels.map((name, l) => {
         const on = value === l
         return (
           <button
@@ -39,12 +44,12 @@ function LevelButtons({ value, onChange, compact = false, label }: { value: Leve
             type="button"
             data-level-btn=""
             aria-pressed={on}
-            aria-label={LEVEL_NAMES[l]}
-            title={LEVEL_NAMES[l]}
+            aria-label={name}
+            title={compact ? `${l + 1} ${name}` : name}
             onClick={() => onChange(on ? null : l)}
-            className={`${compact ? 'w-9 h-9 text-[13px]' : 'min-h-[44px] min-w-[68px] px-3 text-[13px]'} rounded-[10px] font-bold border transition cursor-pointer ${on ? `lv-${l} border-transparent` : 'bg-surface border-line text-muted hover:border-ink hover:text-ink'}`}
+            className={`${compact ? 'w-9 h-9 text-[13px]' : 'min-h-[44px] min-w-[68px] px-3 text-[13px]'} rounded-[10px] font-bold border transition cursor-pointer ${on ? `${levelClass(l, n)} border-transparent` : 'bg-surface border-line text-muted hover:border-ink hover:text-ink'}`}
           >
-            {compact ? l + 1 : LEVEL_SHORT[l]}
+            {compact ? l + 1 : name}
           </button>
         )
       })}
@@ -58,6 +63,9 @@ export default function GradesPage() {
   const navigate = useNavigate()
   const gen = useGenState()
   const settings = useStore((s) => s.settings)
+  const levels = settings.levels
+  const NL = levels.length
+  const keyHint = NL <= 1 ? '1' : `1~${NL}`
   const N = useStore((s) => s.studentCount)
   const grades = useStore((s) => s.grades)
   const setStudentCount = useStore((s) => s.setStudentCount)
@@ -135,9 +143,10 @@ export default function GradesPage() {
   const onRowKey = (e: ReactKeyboardEvent<HTMLDivElement>, idx: number) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return
     const s = ordered[idx]
-    if (/^[1-4]$/.test(e.key)) {
+    const kl = keyLevel(e.key, NL)
+    if (kl !== null) {
       e.preventDefault()
-      setGrade(student, s.id, (Number(e.key) - 1) as Level)
+      setGrade(student, s.id, kl)
     } else if (e.key === 'Enter' || e.key === 'ArrowDown') {
       // 수준 버튼에 포커스가 있어도 Enter는 버튼을 다시 누르지 않고 다음 행으로 이동
       e.preventDefault()
@@ -149,14 +158,15 @@ export default function GradesPage() {
     }
   }
 
-  // 성취기준별 보기: 1~4 입력 → 현재 학생에 수준 지정 후 다음 학생, Enter 건너뜀
+  // 성취기준별 보기: 숫자 입력 → 현재 학생에 수준 지정 후 다음 학생, Enter 건너뜀
   useEffect(() => {
     if (view !== 'standard' || !std) return
     const h = (e: KeyboardEvent) => {
       if (e.altKey || e.ctrlKey || e.metaKey || isTextInput(e.target) || overlayOpen()) return
-      if (/^[1-4]$/.test(e.key)) {
+      const kl = keyLevel(e.key, NL)
+      if (kl !== null) {
         e.preventDefault()
-        setGrade(curStudent, std.id, (Number(e.key) - 1) as Level)
+        setGrade(curStudent, std.id, kl)
         if (curStudent < N) setCur(curStudent + 1)
         else toast('마지막 학생입니다')
       } else if (e.key === 'Enter') {
@@ -173,7 +183,7 @@ export default function GradesPage() {
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
-  }, [view, std, curStudent, N, setGrade])
+  }, [view, std, curStudent, N, NL, setGrade])
 
   useEffect(() => {
     if (view === 'standard') curRowRefs.current[curStudent]?.scrollIntoView({ block: 'nearest' })
@@ -190,9 +200,9 @@ export default function GradesPage() {
     if (!plan) return
     try {
       const rows = await readXlsxRows(file)
-      const imp = gradeEntriesFromRows(rows, ordered)
+      const imp = gradeEntriesFromRows(rows, ordered, levels)
       if (!imp.filled) {
-        setImportInfo({ kind: 'warn', text: '채울 수 있는 칸을 찾지 못했습니다. 첫 줄은 "번호, 국어-[6국05-01], …" 형식이고 칸에는 매우잘함/잘함/보통/노력요함 또는 1~4가 들어가야 합니다.' })
+        setImportInfo({ kind: 'warn', text: `채울 수 있는 칸을 찾지 못했습니다. 첫 줄은 "번호, 국어-[6국05-01], …" 형식이고 칸에는 ${levels.join('/')} 또는 ${keyHint}이 들어가야 합니다.` })
         return
       }
       if (imp.maxStudent > N) setStudentCount(imp.maxStudent)
@@ -212,7 +222,7 @@ export default function GradesPage() {
       const r: Record<string, string | number> = { 번호: n }
       for (const s of ordered) {
         const lv = grades[n]?.[s.id]
-        r[`${s.subject}-${s.code}`] = lv === undefined ? '' : LEVEL_SHORT[lv]
+        r[`${s.subject}-${s.code}`] = lv === undefined ? '' : (levels[lv] ?? '')
       }
       return r
     })
@@ -300,6 +310,7 @@ export default function GradesPage() {
           <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void onExcel(f); e.target.value = '' }} />
         </div>
       </Card>
+      <LevelEditor disabled={gen.running} />
       {importInfo && <Alert kind={importInfo.kind}>{importInfo.text}</Alert>}
       {!total && <Alert kind="warn">활성 평가계획에 성취기준이 없습니다. <Link to="/plan" className="underline font-bold">평가계획</Link>에서 성취기준을 추가하세요.</Alert>}
 
@@ -327,7 +338,7 @@ export default function GradesPage() {
               <h2 className="m-0 text-[22px] font-bold">{student}번 학생</h2>
               <span className="text-[13px] text-muted">{doneOf(student)} / {total} 선택</span>
               <span className="flex-1" />
-              <span className="text-[12px] text-muted">행을 누른 뒤 키보드 1 2 3 4 · Enter 다음 행</span>
+              <span className="text-[12px] text-muted">행을 누른 뒤 키보드 {keyHint} · Enter 다음 행</span>
               <button type="button" className="btn btn-sm" disabled={student <= 1} onClick={() => goStudent(student - 1)}>← 이전 학생</button>
               <button type="button" className="btn btn-sm" disabled={student >= N} onClick={() => goStudent(student + 1)}>다음 학생 →</button>
             </div>
@@ -341,8 +352,8 @@ export default function GradesPage() {
                     <span className="text-[13px] text-muted">{n} / {list.length} 선택</span>
                     <span className="flex-1" />
                     <span className="text-[12px] text-muted">이 교과 전체를</span>
-                    {LEVELS.map((l) => (
-                      <button key={l} type="button" className={`pill lv-${l} cursor-pointer hover:opacity-80`} onClick={() => setGradesBulk(list.map((s) => [student, s.id, l]))}>{LEVEL_SHORT[l]}</button>
+                    {levels.map((name, l) => (
+                      <button key={l} type="button" className={`pill ${levelClass(l, NL)} cursor-pointer hover:opacity-80`} onClick={() => setGradesBulk(list.map((s) => [student, s.id, l]))}>{name}</button>
                     ))}
                     <button type="button" className="btn btn-sm !py-0.5" onClick={() => setGradesBulk(list.map((s) => [student, s.id, null]))}>지우기</button>
                   </div>
@@ -360,7 +371,7 @@ export default function GradesPage() {
                           <span className="font-mono text-[12px] text-accent font-bold">{s.code}</span> {s.text}
                           {s.element && <span className="block text-[12px] text-muted">{s.element}</span>}
                         </div>
-                        <LevelButtons label={`${s.code || s.subject} 성취 수준`} value={grades[student]?.[s.id]} onChange={(l) => setGrade(student, s.id, l)} />
+                        <LevelButtons levels={levels} label={`${s.code || s.subject} 성취 수준`} value={grades[student]?.[s.id]} onChange={(l) => setGrade(student, s.id, l)} />
                       </div>
                     )
                   })}
@@ -407,7 +418,7 @@ export default function GradesPage() {
               <details className="text-[12px] mt-1">
                 <summary className="cursor-pointer text-ink-2">수준별 평가 기준 보기</summary>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-2">
-                  {LEVELS.map((l) => <div key={l} className={`rounded-[10px] px-3 py-2 lv-${l}`}><b>{LEVEL_SHORT[l]}</b> {std.criteria[l] || '기준 없음'}</div>)}
+                  {levels.map((name, l) => <div key={l} className={`rounded-[10px] px-3 py-2 ${levelClass(l, NL)}`}><b>{name}</b> {criterionAt(std.criteria, l, NL) || '기준 없음'}</div>)}
                 </div>
               </details>
             </div>
@@ -417,19 +428,19 @@ export default function GradesPage() {
                 전체 선택
               </label>
               <span className="text-[13px] text-ink-2">선택한 <b>{liveChecked.length}</b>명을 →</span>
-              {LEVELS.map((l) => (
+              {levels.map((name, l) => (
                 <button
                   key={l}
                   type="button"
                   disabled={!liveChecked.length}
-                  className={`pill lv-${l} cursor-pointer hover:opacity-80 disabled:opacity-40 disabled:cursor-not-allowed`}
+                  className={`pill ${levelClass(l, NL)} cursor-pointer hover:opacity-80 disabled:opacity-40 disabled:cursor-not-allowed`}
                   onClick={() => setGradesBulk(liveChecked.map((n) => [n, std.id, l]))}
                 >
-                  {LEVEL_SHORT[l]}
+                  {name}
                 </button>
               ))}
               <span className="flex-1" />
-              <span className="text-[12px] text-muted">키보드: 1 2 3 4 입력 · Enter 다음 학생</span>
+              <span className="text-[12px] text-muted">키보드: {keyHint} 입력 · Enter 다음 학생</span>
             </div>
             <div ref={gridRef} className="grid grid-cols-1 md:grid-cols-2 md:divide-x divide-line">
               {[students.slice(0, Math.ceil(N / 2)), students.slice(Math.ceil(N / 2))].map((col, ci) => (
@@ -453,7 +464,7 @@ export default function GradesPage() {
                         />
                         <span className={`w-10 ${isCur ? 'font-bold' : 'text-ink-2'}`}>{n}번</span>
                         <span className="flex-1" />
-                        <LevelButtons compact label={`${n}번 수준`} value={grades[n]?.[std.id]} onChange={(l) => { setGrade(n, std.id, l); setCur(n) }} />
+                        <LevelButtons levels={levels} compact label={`${n}번 수준`} value={grades[n]?.[std.id]} onChange={(l) => { setGrade(n, std.id, l); setCur(n) }} />
                       </div>
                     )
                   })}

@@ -5,6 +5,10 @@ import type {
   ModelInfo, NeisPayload, Provider, Settings, StudentResult,
 } from '@/lib/types'
 import { repairPlan } from '@/lib/plan'
+import {
+  DEFAULT_LEVELS, MAX_LEVELS, MIN_LEVELS, gradesWithout, levelNameError, nextLevelName, plansWithAdded, plansWithout, resultsWithout, sanitizeLevels,
+} from '@/lib/levels'
+import { LEGACY_LEVEL_KEYS } from '@/lib/types'
 import { SHARED_CLIENT, type Client } from '@/llm/provider'
 
 /** 크롬 확장(2차)이 읽는 나이스 입력 데이터. API 키가 든 저장소 본체 대신 이 키만 읽게 합니다 */
@@ -20,6 +24,12 @@ function mirrorNeis(payloads: NeisPayload[]) {
 interface State {
   settings: Settings
   setSettings: (p: Partial<Settings>) => void
+  /** 성적 단계 이름 바꾸기. 문제가 있으면 안내 문구를 돌려주고 바꾸지 않습니다 */
+  renameLevel: (index: number, name: string) => string | null
+  /** 맨 아래에 단계 추가. 더한 단계의 순번(못 더하면 null) */
+  addLevel: () => number | null
+  /** 단계 삭제. 그 단계로 입력된 성적은 비우고, 아래 단계는 한 칸씩 올라옵니다 */
+  removeLevel: (index: number) => void
 
   plans: EvalPlan[]
   activePlanId: string | null
@@ -30,7 +40,8 @@ interface State {
 
   // 방식 A
   modeASelected: string[]
-  modeACounts: [number, number, number, number]
+  /** 단계별 예시 평어 개수(settings.levels와 같은 길이) */
+  modeACounts: number[]
   modeAResults: ModeAResult[]
   setModeA: (p: Partial<Pick<State, 'modeASelected' | 'modeACounts' | 'modeAResults'>>) => void
 
@@ -88,13 +99,62 @@ const defaultSettings: Settings = {
   subjectBytes: 700,
   persistResults: true,
   guideSeen: false,
+  levels: [...DEFAULT_LEVELS],
+}
+
+/** 방식 A 기본 개수: 가장 낮은 단계만 2개 */
+const defaultCounts = (n: number) => Array.from({ length: n }, (_, i) => (i === n - 1 ? 2 : 3))
+
+/** 예전(4단계 고정) 방식 A 결과를 단계 배열 형식으로 */
+function repairModeA(r: any): ModeAResult | null {
+  if (!r || typeof r !== 'object') return null
+  if (Array.isArray(r.levels)) {
+    const levels = r.levels.map((a: unknown) => (Array.isArray(a) ? a.map(String) : []))
+    const names = Array.isArray(r.levelNames) && r.levelNames.length === levels.length ? r.levelNames.map(String) : levels.map((_: unknown, i: number) => DEFAULT_LEVELS[i] ?? `${i + 1}단계`)
+    return { ...r, levels, levelNames: names }
+  }
+  const levels = LEGACY_LEVEL_KEYS.map((k) => (Array.isArray(r.levels?.[k]) ? r.levels[k].map(String) : []))
+  return { ...r, levels, levelNames: [...DEFAULT_LEVELS] }
 }
 
 export const useStore = create<State>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       settings: defaultSettings,
       setSettings: (p) => set((s) => ({ settings: { ...s.settings, ...p } })),
+      renameLevel: (index, name) => {
+        const s = get()
+        const levels = s.settings.levels
+        if (index < 0 || index >= levels.length) return '없는 단계입니다'
+        const err = levelNameError(name, levels, index)
+        if (err) return err
+        const next = levels.map((x, i) => (i === index ? name.trim() : x))
+        set({ settings: { ...s.settings, levels: next } })
+        return null
+      },
+      addLevel: () => {
+        const s = get()
+        const levels = s.settings.levels
+        if (levels.length >= MAX_LEVELS) return null
+        set({
+          settings: { ...s.settings, levels: [...levels, nextLevelName(levels)] },
+          plans: plansWithAdded(s.plans, levels.length),
+          modeACounts: [...s.modeACounts.slice(0, levels.length), 2],
+        })
+        return levels.length
+      },
+      removeLevel: (index) => {
+        const s = get()
+        const levels = s.settings.levels
+        if (levels.length <= MIN_LEVELS || index < 0 || index >= levels.length) return
+        set({
+          settings: { ...s.settings, levels: levels.filter((_, i) => i !== index) },
+          grades: gradesWithout(s.grades, index),
+          results: resultsWithout(s.results, index),
+          plans: plansWithout(s.plans, index, levels.length),
+          modeACounts: s.modeACounts.filter((_, i) => i !== index),
+        })
+      },
 
       plans: [],
       activePlanId: null,
@@ -104,7 +164,7 @@ export const useStore = create<State>()(
       setActivePlan: (id) => set({ activePlanId: id }),
 
       modeASelected: [],
-      modeACounts: [3, 3, 3, 2],
+      modeACounts: defaultCounts(DEFAULT_LEVELS.length),
       modeAResults: [],
       setModeA: (p) => set(p),
 
@@ -196,7 +256,13 @@ export const useStore = create<State>()(
         // 기본 제공이 생기기 전 사용자: 키를 넣어 둔 사람은 계속 자기 키, 없던 사람은 기본 제공
         const ps = (p.settings ?? {}) as Partial<Settings>
         const useShared = ps.useShared ?? !ps.apiKey
-        return { ...current, ...p, plans, settings: { ...current.settings, ...ps, useShared }, copied: {} }
+        const levels = sanitizeLevels(ps.levels)
+        const n = levels.length
+        // 단계 수와 길이가 다르면 맞춥니다(예전 저장값은 4개 고정)
+        const rawCounts = Array.isArray(p.modeACounts) ? p.modeACounts.map((x) => Math.max(0, Math.min(20, Number(x) || 0))) : []
+        const modeACounts = rawCounts.length === n ? rawCounts : defaultCounts(n).map((d, i) => rawCounts[i] ?? d)
+        const modeAResults = Array.isArray(p.modeAResults) ? p.modeAResults.map(repairModeA).filter((x): x is ModeAResult => !!x) : current.modeAResults
+        return { ...current, ...p, plans, modeACounts, modeAResults, settings: { ...current.settings, ...ps, useShared, levels }, copied: {} }
       },
       partialize: (s) => {
         const { copied, ...rest } = s

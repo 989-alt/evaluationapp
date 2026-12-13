@@ -3,14 +3,16 @@ import { Link } from 'react-router-dom'
 import { Alert, Card, PageHeader, Spinner, toast } from '@/components/ui'
 import { useActivePlan, useClient, useStore } from '@/store'
 import { generateJSON, PROVIDER_PDF } from '@/llm/provider'
-import { PLAN_EXTRACT_PROMPT, SYSTEM_TEACHER } from '@/llm/prompts'
+import { planExtractPrompt, SYSTEM_TEACHER } from '@/llm/prompts'
 import { fileToBase64, pdfToText } from '@/lib/pdf'
 import { emptyStandard, normalizePlan, sanitizePlan, subjectsOf } from '@/lib/plan'
-import { LEVEL_SHORT, type Standard } from '@/lib/types'
+import type { Standard } from '@/lib/types'
+import { criteriaFor, levelClass } from '@/lib/levels'
 
 export default function PlanPage() {
   const client = useClient()
   const plans = useStore((s) => s.plans)
+  const levels = useStore((s) => s.settings.levels)
   const plan = useActivePlan()
   const addPlan = useStore((s) => s.addPlan)
   const updatePlan = useStore((s) => s.updatePlan)
@@ -41,9 +43,9 @@ export default function PlanPage() {
       if (PROVIDER_PDF[client.provider]) opts.pdfBase64 = await fileToBase64(file)
       else opts.pdfText = await pdfToText(file)
       setBusy('AI가 평가계획을 읽는 중… (10~30초)')
-      const raw = await generateJSON<any>(client, { system: SYSTEM_TEACHER, prompt: PLAN_EXTRACT_PROMPT, ...opts, temperature: 0.1, maxTokens: 16000 })
+      const raw = await generateJSON<any>(client, { system: SYSTEM_TEACHER, prompt: planExtractPrompt(useStore.getState().settings.levels), ...opts, temperature: 0.1, maxTokens: 16000 })
       // Gemini가 가끔 원소 하나짜리 배열로 감싸 돌려줍니다
-      const p = normalizePlan(Array.isArray(raw) ? raw[0] ?? {} : raw ?? {}, file.name)
+      const p = normalizePlan(Array.isArray(raw) ? raw[0] ?? {} : raw ?? {}, file.name, useStore.getState().settings.levels.length)
       if (!p.standards.length) throw new Error('성취기준을 찾지 못했습니다. 평가 계획표 PDF가 맞는지 확인해 주세요.')
       addPlan(p)
       setSubject('')
@@ -62,7 +64,8 @@ export default function PlanPage() {
   const patchCriterion = (id: string, i: number, v: string) => {
     const s = plan?.standards.find((x) => x.id === id)
     if (!s) return
-    const c = [...s.criteria] as Standard['criteria']
+    // 단계 수와 길이가 다른 예전 기준 문장은 지금 단계에 맞춘 배열로 바꾼 뒤 고칩니다
+    const c = criteriaFor(s.criteria, levels.length)
     c[i] = v
     patchStd(id, { criteria: c })
   }
@@ -70,7 +73,7 @@ export default function PlanPage() {
     if (!plan) return
     const subj = curSubject || prompt('교과명을 입력하세요') || ''
     if (!subj) return
-    updatePlan(plan.id, { standards: [...plan.standards, emptyStandard(subj)] })
+    updatePlan(plan.id, { standards: [...plan.standards, emptyStandard(subj, levels.length)] })
     setSubject(subj)
   }
   const delStd = (id: string) => plan && updatePlan(plan.id, { standards: plan.standards.filter((s) => s.id !== id) })
@@ -128,7 +131,7 @@ export default function PlanPage() {
             ) : (
               <>
                 <div className="font-bold">PDF를 여기에 끌어다 놓거나 클릭해서 선택</div>
-                <div className="text-[12px] text-muted mt-1">AI가 교과 · 성취기준 · 4수준 평가 기준 · 창체 표를 읽어 표로 정리합니다</div>
+                <div className="text-[12px] text-muted mt-1">AI가 교과 · 성취기준 · 단계별({levels.join('·')}) 평가 기준 · 창체 표를 읽어 표로 정리합니다</div>
               </>
             )}
           </div>
@@ -139,7 +142,7 @@ export default function PlanPage() {
               <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
                 <Stat label="학교 · 학년" value={[plan.school, plan.grade, plan.semester].filter(Boolean).join(' ') || plan.title} small />
                 <Stat label="교과" value={String(subjects.length)} />
-                <Stat label="성취기준 · 기준문" value={<>{plan.standards.length} <span className="text-[14px] text-muted">/ {plan.standards.length * 4}</span></>} />
+                <Stat label="성취기준 · 기준문" value={<>{plan.standards.length} <span className="text-[14px] text-muted">/ {plan.standards.length * levels.length}</span></>} />
                 <Stat label="창체" value={plan.creative.map((c) => c.area).join(' · ') || '없음'} small />
               </div>
               {plan.warnings && plan.warnings.length > 0 && (
@@ -216,10 +219,10 @@ export default function PlanPage() {
                     <td className="px-3 py-4 text-ink-2"><Auto value={s.method ?? ''} onChange={(v) => patchStd(s.id, { method: v })} placeholder="평가 방법" /></td>
                     <td className="px-3 py-3">
                       <div className="flex flex-col gap-1">
-                        {s.criteria.map((c, li) => (
+                        {criteriaFor(s.criteria, levels.length).map((c, li) => (
                           <div key={li} className="flex gap-2.5 items-start px-2.5 py-1.5 rounded-[10px]">
-                            <span className={`pill lv-${li} w-[60px] justify-center text-[11px] shrink-0`}>{LEVEL_SHORT[li]}</span>
-                            <Auto value={c} onChange={(v) => patchCriterion(s.id, li, v)} placeholder={`${LEVEL_SHORT[li]} 기준 문장`} className={c ? '' : 'bg-lv3-tint rounded px-1'} />
+                            <span className={`pill ${levelClass(li, levels.length)} w-[60px] justify-center text-[11px] shrink-0 truncate`} title={levels[li]}>{levels[li]}</span>
+                            <Auto value={c} onChange={(v) => patchCriterion(s.id, li, v)} placeholder={`${levels[li]} 기준 문장`} className={c ? '' : 'bg-lv3-tint rounded px-1'} />
                           </div>
                         ))}
                       </div>

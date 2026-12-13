@@ -4,6 +4,7 @@ import { asArray, generateJSON } from './provider'
 import { modeBPrompt, SYSTEM_TEACHER, type StudentSubjectInput } from './prompts'
 import type { EvalPlan, GradeMap, StudentResult, SubjectComment } from '@/lib/types'
 import { subjectsOf } from '@/lib/plan'
+import { criterionAt } from '@/lib/levels'
 import { flatten, sleep, splitSentences } from '@/lib/text'
 import { useStore } from '@/store'
 
@@ -52,8 +53,8 @@ export function abortGeneration() {
 
 const AVOID_CAP = 60
 
-/** 학생 한 명의 성적을 교과별 입력으로 묶습니다. 수준이 없는 성취기준·교과는 건너뜁니다. */
-export function buildStudentInput(plan: EvalPlan, grades: GradeMap, student: number): StudentSubjectInput[] {
+/** 학생 한 명의 성적을 교과별 입력으로 묶습니다. 수준이 없는 성취기준·교과는 건너뜁니다. levelCount: 성적 단계 수 */
+export function buildStudentInput(plan: EvalPlan, grades: GradeMap, student: number, levelCount = 4): StudentSubjectInput[] {
   const row = grades[student] ?? {}
   const out: StudentSubjectInput[] = []
   for (const subject of subjectsOf(plan)) {
@@ -62,7 +63,7 @@ export function buildStudentInput(plan: EvalPlan, grades: GradeMap, student: num
       if (s.subject !== subject) continue
       const level = row[s.id]
       if (level === undefined) continue
-      items.push({ standardId: s.id, code: s.code, text: s.text, element: s.element, level, criterion: s.criteria[level] ?? '' })
+      items.push({ standardId: s.id, code: s.code, text: s.text, element: s.element, level, criterion: criterionAt(s.criteria, level, levelCount) })
     }
     if (items.length) out.push({ subject, items })
   }
@@ -157,6 +158,8 @@ export interface GenerateStudentsOptions {
 export async function generateStudents(opts: GenerateStudentsOptions): Promise<void> {
   if (snapshot.running) throw new Error('이미 평어를 생성하고 있습니다. 끝난 뒤 다시 시도하세요.')
   const { client, plan, grades, sentences, ending, onProgress } = opts
+  // 생성하는 동안 단계 편집은 막혀 있지만, 시작할 때의 단계로 고정합니다
+  const levels = [...useStore.getState().settings.levels]
 
   const ctrl = new AbortController()
   controller = ctrl
@@ -169,7 +172,7 @@ export async function generateStudents(opts: GenerateStudentsOptions): Promise<v
 
   const jobs = [...new Set(opts.students)]
     .sort((a, b) => a - b)
-    .map((student) => ({ student, input: buildStudentInput(plan, grades, student) }))
+    .map((student) => ({ student, input: buildStudentInput(plan, grades, student, levels.length) }))
     .filter((j) => j.input.length > 0)
 
   const runSet = new Set(jobs.map((j) => j.student))
@@ -199,7 +202,7 @@ export async function generateStudents(opts: GenerateStudentsOptions): Promise<v
         const avoid = avoidFor(pool, student, input.map((s) => s.subject))
         const out = await generateJSON<unknown>(client, {
           system: SYSTEM_TEACHER,
-          prompt: modeBPrompt(student, input, sentences, ending, avoid, useStore.getState().settings.subjectBytes || 700),
+          prompt: modeBPrompt(student, input, sentences, ending, avoid, useStore.getState().settings.subjectBytes || 700, levels),
           temperature: 0.8,
           signal,
         })

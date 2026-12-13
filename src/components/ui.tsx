@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { LEVEL_NAMES, LEVEL_SHORT, type Level } from '@/lib/types'
+import type { Level } from '@/lib/types'
+import { levelClass } from '@/lib/levels'
 import { copyText } from '@/lib/text'
 import type { Issue } from '@/lib/validate'
 import { useStore } from '@/store'
@@ -20,8 +21,12 @@ export function Card({ children, className = '', id }: { children: ReactNode; cl
   return <section id={id} className={`card ${className}`}>{children}</section>
 }
 
-export function LevelPill({ level, long = false }: { level: Level; long?: boolean }) {
-  return <span className={`pill lv-${level}`}>{long ? LEVEL_NAMES[level] : LEVEL_SHORT[level]}</span>
+/** 지금 단계 이름으로 보여 줍니다. 지운 단계(목록 밖)는 회색으로 */
+export function LevelPill({ level }: { level: Level }) {
+  const levels = useStore((s) => s.settings.levels)
+  const name = levels[level]
+  if (name === undefined) return <span className="pill bg-ground text-muted" title="지금은 없는 단계입니다">지운 단계</span>
+  return <span className={`pill ${levelClass(level, levels.length)}`}>{name}</span>
 }
 
 export function Alert({ kind = 'warn', children }: { kind?: 'warn' | 'error' | 'ok' | 'info'; children: ReactNode }) {
